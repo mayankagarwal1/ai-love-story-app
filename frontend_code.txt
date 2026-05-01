@@ -1,0 +1,697 @@
+﻿
+
+============================================================
+FILE: frontend\app\generate\page.tsx
+============================================================
+"use client";
+import { useState } from "react";
+import Link from "next/link";
+import Form from "../../components/Form";
+import Output from "../../components/Output";
+
+export default function GeneratePage() {
+  const [isLoading, setIsLoading] = useState(false);
+  const [result, setResult] = useState<any>(null);
+  const [error, setError] = useState("");
+
+  const handleSubmit = async (formData: any) => {
+    setIsLoading(true);
+    setError("");
+    setResult(null);
+
+    try {
+      const res = await fetch("http://localhost:8000/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formData),
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || "Generation failed");
+      }
+
+      const data = await res.json();
+      setResult(data);
+    } catch (e: any) {
+      setError(e.message || "Something went wrong. Please try again.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <main className="min-h-screen bg-gradient-to-br from-[#0f0c29] via-[#302b63] to-[#24243e] text-white px-6 py-12">
+      <div className="max-w-2xl mx-auto">
+        <Link
+          href="/"
+          className="text-purple-400 text-sm hover:text-purple-200 mb-8 block"
+        >
+          â† Back to Home
+        </Link>
+
+        <div className="text-center mb-10">
+          <div className="text-5xl mb-4">ðŸ’•</div>
+          <h1 className="text-4xl font-bold mb-3">Create Your Love Story</h1>
+          <p className="text-purple-300">Answer 4 simple questions. AI does the rest.</p>
+        </div>
+
+        {!result ? (
+          <Form onSubmit={handleSubmit} isLoading={isLoading} />
+        ) : (
+          <div>
+            <div className="text-center mb-8">
+              <div className="text-green-400 text-lg font-bold mb-2">
+                âœ… Your story is ready!
+              </div>
+              <p className="text-purple-300 text-sm">
+                Download and share with your partner ðŸ’•
+              </p>
+            </div>
+            <Output data={result} />
+            <button
+              onClick={() => setResult(null)}
+              className="w-full mt-6 bg-white/5 hover:bg-white/10 text-purple-300 py-3 rounded-full transition"
+            >
+              Create Another Story
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div className="mt-4 bg-red-500/20 border border-red-400/30 rounded-xl p-4 text-red-300 text-center">
+            {error}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+============================================================
+FILE: frontend\app\globals.css
+============================================================
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+
+============================================================
+FILE: frontend\app\layout.tsx
+============================================================
+import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import "./globals.css";
+import Script from "next/script";
+
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+export const metadata: Metadata = {
+  title: "LoveStory.ai â€” Turn Your Love Into Cinema",
+  description:
+    "AI that turns real couple moments into emotional, shareable Instagram stories.",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+    >
+      <body className="min-h-full flex flex-col">
+        {children}
+        <Script
+          src="https://checkout.razorpay.com/v1/checkout.js"
+          strategy="beforeInteractive"
+        />
+      </body>
+    </html>
+  );
+}
+
+============================================================
+FILE: frontend\app\page.tsx
+============================================================
+import Link from "next/link";
+
+export default function Home() {
+  return (
+    <main className="min-h-screen bg-gradient-to-br from-[#0f0c29] via-[#302b63] to-[#24243e] text-white">
+      {/* Hero */}
+      <div className="flex flex-col items-center justify-center min-h-screen px-6 text-center">
+        <div className="text-6xl mb-6">ðŸ’•</div>
+        <h1 className="text-5xl md:text-7xl font-bold mb-6 leading-tight">
+          Turn Your Love Story Into{" "}
+          <span className="text-yellow-400">Cinema</span>
+        </h1>
+        <p className="text-xl md:text-2xl text-purple-200 max-w-2xl mb-10">
+          AI that turns real couple moments into emotional, shareable stories.
+          Download. Share. Make them cry (in a good way).
+        </p>
+        <Link
+          href="/generate"
+          className="bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-600 hover:to-purple-700 text-white text-xl font-bold px-12 py-5 rounded-full shadow-2xl transition-all transform hover:scale-105"
+        >
+          Create Your Story â€” Free âœ¨
+        </Link>
+        <p className="mt-4 text-purple-300 text-sm">
+          No account needed. Ready in 60 seconds.
+        </p>
+
+        {/* Social proof */}
+        <div className="mt-16 flex gap-8 text-center">
+          <div>
+            <div className="text-3xl font-bold text-yellow-400">10,000+</div>
+            <div className="text-purple-300 text-sm">Stories Created</div>
+          </div>
+          <div>
+            <div className="text-3xl font-bold text-yellow-400">4.9 â­</div>
+            <div className="text-purple-300 text-sm">Average Rating</div>
+          </div>
+          <div>
+            <div className="text-3xl font-bold text-yellow-400">50+</div>
+            <div className="text-purple-300 text-sm">Countries</div>
+          </div>
+        </div>
+      </div>
+
+      {/* How it works */}
+      <div className="py-24 px-6 max-w-5xl mx-auto">
+        <h2 className="text-4xl font-bold text-center mb-16">How It Works</h2>
+        <div className="grid md:grid-cols-3 gap-10 text-center">
+          {[
+            {
+              icon: "âœï¸",
+              step: "1",
+              title: "Tell Us Your Story",
+              desc: "Answer 4 simple questions about your relationship. AI helps you along the way.",
+            },
+            {
+              icon: "âœ¨",
+              step: "2",
+              title: "AI Creates Magic",
+              desc: "Our LangGraph AI pipeline crafts a cinematic love story in under 10 seconds.",
+            },
+            {
+              icon: "ðŸ“²",
+              step: "3",
+              title: "Share & Surprise",
+              desc: "Download your story image, post to Instagram, send to your partner. Watch them react.",
+            },
+          ].map((item) => (
+            <div
+              key={item.step}
+              className="bg-white/5 rounded-2xl p-8 border border-white/10"
+            >
+              <div className="text-5xl mb-4">{item.icon}</div>
+              <div className="text-purple-400 text-sm font-bold mb-2">
+                STEP {item.step}
+              </div>
+              <div className="text-xl font-bold mb-3">{item.title}</div>
+              <div className="text-purple-300">{item.desc}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Pricing */}
+      <div className="py-24 px-6 max-w-4xl mx-auto">
+        <h2 className="text-4xl font-bold text-center mb-4">Simple Pricing</h2>
+        <p className="text-center text-purple-300 mb-16">
+          Start free. Pay only when you love it.
+        </p>
+        <div className="grid md:grid-cols-2 gap-8">
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-8">
+            <div className="text-2xl font-bold mb-2">Free</div>
+            <div className="text-4xl font-bold mb-6">â‚¹0</div>
+            <ul className="space-y-3 text-purple-200 mb-8">
+              <li>âœ… Full story generation</li>
+              <li>âœ… Instagram story image</li>
+              <li>âœ… WhatsApp share</li>
+              <li>âŒ Watermark on image</li>
+              <li>âŒ Limited to 2 styles</li>
+            </ul>
+            <Link
+              href="/generate"
+              className="block text-center bg-white/10 hover:bg-white/20 py-3 rounded-full transition"
+            >
+              Start Free
+            </Link>
+          </div>
+          <div className="bg-gradient-to-br from-pink-500/20 to-purple-600/20 border border-pink-400/30 rounded-2xl p-8 relative">
+            <div className="absolute -top-4 right-6 bg-yellow-400 text-black text-xs font-bold px-4 py-1 rounded-full">
+              MOST POPULAR
+            </div>
+            <div className="text-2xl font-bold mb-2">Premium</div>
+            <div className="text-4xl font-bold mb-1">â‚¹199</div>
+            <div className="text-purple-300 text-sm mb-6">per story</div>
+            <ul className="space-y-3 text-purple-200 mb-8">
+              <li>âœ… No watermark</li>
+              <li>âœ… All 4 styles unlocked</li>
+              <li>âœ… HD download</li>
+              <li>âœ… PDF Love Book export</li>
+              <li>âœ… Priority generation</li>
+            </ul>
+            <Link
+              href="/generate"
+              className="block text-center bg-gradient-to-r from-pink-500 to-purple-600 py-3 rounded-full font-bold transition hover:opacity-90"
+            >
+              Get Premium
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {/* Footer */}
+      <footer className="text-center py-10 text-purple-400 text-sm">
+        Made with â¤ï¸ by LoveStory.ai
+      </footer>
+    </main>
+  );
+}
+
+============================================================
+FILE: frontend\components\Form.tsx
+============================================================
+"use client";
+import { useState } from "react";
+
+interface FormData {
+  partner_name: string;
+  how_met: string;
+  what_love: string;
+  timeline: string;
+  style: string;
+  mood: string;
+}
+
+interface FormProps {
+  onSubmit: (data: FormData) => void;
+  isLoading: boolean;
+}
+
+interface TextAreaProps {
+  field: keyof FormData;
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (field: keyof FormData, value: string) => void;
+  onSuggest: (field: string) => void;
+  onApply: (field: string) => void;
+  suggestion: string;
+  loadingSuggest: boolean;
+}
+
+const STYLES = ["romantic", "cinematic", "poetic", "humorous"];
+const MOODS = ["happy", "nostalgic", "passionate", "dreamy"];
+
+// CRITICAL: defined OUTSIDE Form so React never remounts it
+function TextArea({
+  field,
+  label,
+  placeholder,
+  value,
+  onChange,
+  onSuggest,
+  onApply,
+  suggestion,
+  loadingSuggest,
+}: TextAreaProps) {
+  return (
+    <div className="mb-6">
+      <label className="block text-purple-200 font-semibold mb-2">{label}</label>
+      <textarea
+        className="w-full bg-white/5 border border-white/10 rounded-xl p-4 text-white placeholder-purple-400 focus:outline-none focus:border-pink-400 transition resize-none"
+        rows={3}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(field, e.target.value)}
+      />
+      <div className="flex gap-2 mt-2">
+        <button
+          type="button"
+          onClick={() => onSuggest(field as string)}
+          disabled={loadingSuggest}
+          className="text-xs bg-purple-500/20 hover:bg-purple-500/40 text-purple-300 px-3 py-1 rounded-full transition"
+        >
+          {loadingSuggest ? "âœ¨ Thinking..." : "âœ¨ AI Suggest"}
+        </button>
+      </div>
+      {suggestion && (
+        <div className="mt-2 bg-pink-500/10 border border-pink-400/20 rounded-lg p-3 text-sm text-pink-200">
+          <span className="text-pink-400 font-bold">Suggestion: </span>
+          {suggestion}
+          <button
+            type="button"
+            onClick={() => onApply(field as string)}
+            className="ml-3 text-xs bg-pink-500 text-white px-2 py-1 rounded-full"
+          >
+            Add this âœ“
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Form({ onSubmit, isLoading }: FormProps) {
+  const [form, setForm] = useState<FormData>({
+    partner_name: "",
+    how_met: "",
+    what_love: "",
+    timeline: "",
+    style: "romantic",
+    mood: "happy",
+  });
+  const [suggestions, setSuggestions] = useState<{ [key: string]: string }>({});
+  const [loadingSuggest, setLoadingSuggest] = useState<{ [key: string]: boolean }>({});
+
+  const handleChange = (field: keyof FormData, value: string) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const getSuggestion = async (field: string) => {
+    const text = form[field as keyof FormData];
+    if (!text || text.length < 10) return;
+
+    setLoadingSuggest((prev) => ({ ...prev, [field]: true }));
+    try {
+      const res = await fetch("http://localhost:8000/api/suggest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ field, partial_text: text }),
+      });
+      const data = await res.json();
+      setSuggestions((prev) => ({ ...prev, [field]: data.suggestion }));
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoadingSuggest((prev) => ({ ...prev, [field]: false }));
+    }
+  };
+
+  const applySuggestion = (field: string) => {
+    const suggestion = suggestions[field];
+    if (!suggestion) return;
+    setForm((prev) => ({
+      ...prev,
+      [field]: prev[field as keyof FormData] + " " + suggestion,
+    }));
+    setSuggestions((prev) => ({ ...prev, [field]: "" }));
+  };
+
+  const handleSubmit = () => {
+    if (!form.partner_name || !form.how_met || !form.what_love) {
+      alert("Please fill in at least the first 3 fields.");
+      return;
+    }
+    onSubmit(form);
+  };
+
+  return (
+    <div className="bg-white/5 border border-white/10 rounded-2xl p-8">
+      {/* Partner Name â€” simple input, no TextArea component needed */}
+      <div className="mb-6">
+        <label className="block text-purple-200 font-semibold mb-2">
+          Partner&apos;s Name ðŸ’•
+        </label>
+        <input
+          className="w-full bg-white/5 border border-white/10 rounded-xl p-4 text-white placeholder-purple-400 focus:outline-none focus:border-pink-400 transition"
+          placeholder="e.g. Priya, Sarah, Arjun..."
+          value={form.partner_name}
+          onChange={(e) => handleChange("partner_name", e.target.value)}
+        />
+      </div>
+
+      <TextArea
+        field="how_met"
+        label="How did you meet? ðŸŒŸ"
+        placeholder="We met during college fest, she spilled coffee on me..."
+        value={form.how_met}
+        onChange={handleChange}
+        onSuggest={getSuggestion}
+        onApply={applySuggestion}
+        suggestion={suggestions["how_met"] || ""}
+        loadingSuggest={loadingSuggest["how_met"] || false}
+      />
+
+      <TextArea
+        field="what_love"
+        label="What do you love most about them? â¤ï¸"
+        placeholder="The way she laughs at my terrible jokes..."
+        value={form.what_love}
+        onChange={handleChange}
+        onSuggest={getSuggestion}
+        onApply={applySuggestion}
+        suggestion={suggestions["what_love"] || ""}
+        loadingSuggest={loadingSuggest["what_love"] || false}
+      />
+
+      <TextArea
+        field="timeline"
+        label="Key moments in your relationship (optional) ðŸ“…"
+        placeholder="First date at Marine Drive, trip to Goa, the proposal under stars..."
+        value={form.timeline}
+        onChange={handleChange}
+        onSuggest={getSuggestion}
+        onApply={applySuggestion}
+        suggestion={suggestions["timeline"] || ""}
+        loadingSuggest={loadingSuggest["timeline"] || false}
+      />
+
+      {/* Style */}
+      <div className="mb-6">
+        <label className="block text-purple-200 font-semibold mb-3">Story Style ðŸŽ­</label>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {STYLES.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => handleChange("style", s)}
+              className={`py-2 px-4 rounded-full text-sm font-medium capitalize transition ${
+                form.style === s
+                  ? "bg-pink-500 text-white"
+                  : "bg-white/5 text-purple-300 hover:bg-white/10"
+              }`}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Mood */}
+      <div className="mb-8">
+        <label className="block text-purple-200 font-semibold mb-3">Mood âœ¨</label>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {MOODS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => handleChange("mood", m)}
+              className={`py-2 px-4 rounded-full text-sm font-medium capitalize transition ${
+                form.mood === m
+                  ? "bg-purple-500 text-white"
+                  : "bg-white/5 text-purple-300 hover:bg-white/10"
+              }`}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={handleSubmit}
+        disabled={isLoading}
+        className="w-full bg-gradient-to-r from-pink-500 to-purple-600 hover:opacity-90 disabled:opacity-50 text-white text-lg font-bold py-4 rounded-full transition transform hover:scale-105"
+      >
+        {isLoading ? "âœ¨ Creating your story..." : "Create My Love Story âœ¨"}
+      </button>
+    </div>
+  );
+}
+
+============================================================
+FILE: frontend\components\Output.tsx
+============================================================
+"use client";
+import { useState } from "react";
+
+interface OutputData {
+  story_id: string;
+  story: string;
+  short_story: string;
+  caption: string;
+  image_url: string;
+  is_watermarked: boolean;
+}
+
+export default function Output({ data }: { data: OutputData }) {
+  const [paying, setPaying] = useState(false);
+  const [paidImageUrl, setPaidImageUrl] = useState<string | null>(null);
+
+  const imageUrl = paidImageUrl || `http://localhost:8000${data.image_url}`;
+
+  const handlePayment = async () => {
+    setPaying(true);
+    try {
+      const orderRes = await fetch("http://localhost:8000/api/payment/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ story_id: data.story_id, plan: "per_story" }),
+      });
+      const order = await orderRes.json();
+
+      const options = {
+        key: order.key,
+        amount: order.amount,
+        currency: order.currency,
+        name: "LoveStory.ai",
+        description: "Remove watermark & unlock premium",
+        order_id: order.order_id,
+        handler: async (response: any) => {
+          const verifyRes = await fetch("http://localhost:8000/api/payment/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              story_id: data.story_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_signature: response.razorpay_signature,
+            }),
+          });
+          const result = await verifyRes.json();
+          if (result.success) {
+            setPaidImageUrl(`http://localhost:8000${result.image_url}`);
+          }
+        },
+        theme: { color: "#ec4899" },
+      };
+
+      const rzp = new (window as any).Razorpay(options);
+      rzp.open();
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const shareWhatsApp = () => {
+    const text = encodeURIComponent(
+      `${data.caption}\n\nCreate yours: https://lovestory.ai`
+    );
+    window.open(`https://wa.me/?text=${text}`, "_blank");
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Story Image */}
+      <div className="relative">
+        <img
+          src={imageUrl}
+          alt="Love Story"
+          className="w-full max-w-sm mx-auto rounded-2xl shadow-2xl block"
+        />
+        {data.is_watermarked && !paidImageUrl && (
+          <div className="absolute inset-0 flex items-end justify-center pb-8">
+            <div className="bg-black/60 backdrop-blur text-center px-6 py-4 rounded-2xl max-w-xs">
+              <p className="text-white text-sm mb-3">
+                Remove watermark &amp; get HD version
+              </p>
+              <button
+                onClick={handlePayment}
+                disabled={paying}
+                className="bg-gradient-to-r from-pink-500 to-purple-600 text-white font-bold px-6 py-2 rounded-full text-sm hover:opacity-90 transition"
+              >
+                {paying ? "Processing..." : "Unlock for â‚¹199 âœ¨"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Story Text */}
+      <div className="bg-white/5 border border-white/10 rounded-2xl p-6">
+        <h3 className="text-pink-400 font-bold mb-3">Your Love Story ðŸ’•</h3>
+        <p className="text-purple-100 leading-relaxed">{data.story}</p>
+      </div>
+
+      {/* Caption */}
+      <div className="bg-white/5 border border-white/10 rounded-2xl p-6">
+        <h3 className="text-purple-400 font-bold mb-3">Instagram Caption ðŸ“±</h3>
+        <p className="text-purple-200">{data.caption}</p>
+        <button
+          onClick={() => navigator.clipboard.writeText(data.caption)}
+          className="mt-3 text-xs bg-purple-500/20 text-purple-300 px-3 py-1 rounded-full hover:bg-purple-500/40 transition"
+        >
+          Copy Caption
+        </button>
+      </div>
+
+      {/* Share Buttons */}
+      <div className="flex gap-4">
+        <a
+          href={imageUrl}
+          download="my-love-story.png"
+          className="flex-1 text-center bg-white/10 hover:bg-white/20 text-white py-3 rounded-full font-medium transition"
+        >
+          ðŸ“¥ Download Image
+        </a>
+        <button
+          onClick={shareWhatsApp}
+          className="flex-1 bg-green-500/20 hover:bg-green-500/30 text-green-300 py-3 rounded-full font-medium transition"
+        >
+          ðŸ’¬ WhatsApp Share
+        </button>
+      </div>
+
+      {/* Upgrade CTA */}
+      {data.is_watermarked && !paidImageUrl && (
+        <button
+          onClick={handlePayment}
+          className="w-full bg-gradient-to-r from-pink-500 to-purple-600 text-white font-bold py-4 rounded-full hover:opacity-90 transition"
+        >
+          âœ¨ Remove Watermark â€” â‚¹199 Only
+        </button>
+      )}
+    </div>
+  );
+}

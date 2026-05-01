@@ -1,0 +1,820 @@
+﻿
+
+============================================================
+FILE: backend\app\api\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\api\routes\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\api\routes\generate.py
+============================================================
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+from pydantic import BaseModel
+from typing import Optional
+import uuid
+import os
+
+from app.db.session import get_db
+from app.db.models import Story
+from app.services.langgraph.graph import story_pipeline
+from app.services.image.generator import generate_story_image
+from app.services.llm.router import get_llm
+
+router = APIRouter()
+
+class StoryRequest(BaseModel):
+    partner_name: str
+    how_met: str
+    what_love: str
+    timeline: Optional[str] = ""
+    style: Optional[str] = "romantic"
+    mood: Optional[str] = "happy"
+
+class SuggestRequest(BaseModel):
+    field: str
+    partial_text: str
+    context: Optional[dict] = {}  # Add context for better suggestions
+
+@router.post("/generate")
+def generate_story(request: StoryRequest, db: Session = Depends(get_db)):
+    try:
+        # Run LangGraph pipeline
+        result = story_pipeline.invoke({
+            "partner_name": request.partner_name,
+            "how_met": request.how_met,
+            "what_love": request.what_love,
+            "timeline": request.timeline or "",
+            "style": request.style,
+            "mood": request.mood,
+            "tone": None,
+            "writing_constraints": None,
+            "story": None,
+            "short_story": None,
+            "caption": None,
+        })
+
+        story_text = result["story"]
+        short_story = result["short_story"]
+        caption = result["caption"]
+
+        # Generate watermarked image - returns ONLY filename
+        image_filename = generate_story_image(short_story, request.partner_name, is_paid=False)
+        
+        # Construct the full path for database storage
+        image_full_path = os.path.join("generated_images", image_filename)
+
+        # Save to DB
+        story_id = str(uuid.uuid4())
+        db_story = Story(
+            id=story_id,
+            partner_name=request.partner_name,
+            how_met=request.how_met,
+            what_love=request.what_love,
+            timeline=request.timeline,
+            style=request.style,
+            mood=request.mood,
+            story_text=story_text,
+            short_story=short_story,
+            caption=caption,
+            image_path=image_full_path,
+            is_paid=False,
+        )
+        db.add(db_story)
+        db.commit()
+
+        return {
+            "story_id": story_id,
+            "story": story_text,
+            "short_story": short_story,
+            "caption": caption,
+            "image_url": f"/images/{image_filename}",
+            "is_watermarked": True,
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/suggest")
+def suggest_text(request: SuggestRequest):
+    """Enhanced suggest endpoint that improves, completes, and romanticizes the text"""
+    llm = get_llm()
+    
+    # Different prompts for each field with enhancement focus
+    prompts = {
+        "how_met": f"""
+You are a romantic story enhancer. A user has started writing how they met their partner.
+
+What they wrote: "{request.partial_text}"
+
+Your task: IMPROVE and COMPLETE this text by:
+1. Fixing any grammar or spelling errors
+2. Making the language more romantic and emotional
+3. Adding sensory details (sights, sounds, feelings)
+4. Completing the thought naturally
+5. Keeping their original meaning and voice
+6. Making it feel like a beautiful memory
+
+Write ONLY the improved and completed version. Do not add explanations. Make it flow naturally from what they wrote.
+The result should be 2-4 sentences maximum.
+
+Improved version:
+""",
+        "what_love": f"""
+You are a romantic writing assistant. A user has started writing what they love about their partner.
+
+What they wrote: "{request.partial_text}"
+
+Your task: ENHANCE this expression of love by:
+1. Fixing grammar and making it more articulate
+2. Adding emotional depth and specificity
+3. Using more romantic and heartfelt language
+4. Keeping their authentic feelings and voice
+5. Adding 1-2 more specific reasons if it's too short
+6. Making it sound deeply personal and genuine
+
+Write ONLY the improved and completed version. Make it more beautiful but keep their meaning.
+The result should be 2-4 sentences maximum.
+
+Improved version:
+""",
+        "timeline": f"""
+You are a romantic storyteller. A user has started writing about special moments in their relationship.
+
+What they wrote: "{request.partial_text}"
+
+Your task: ENHANCE AND COMPLETE this timeline by:
+1. Making existing moments more vivid and emotional
+2. Adding sensory details to each moment
+3. Suggesting 1-2 natural next moments if appropriate
+4. Fixing any grammar issues
+5. Maintaining their specific details
+6. Making it flow like a beautiful journey
+
+Write ONLY the improved and completed version. Add emotional depth to their moments.
+The result should be 2-4 sentences maximum.
+
+Improved version:
+""",
+    }
+
+    # Get the appropriate prompt or use default for any field
+    prompt = prompts.get(request.field, f"""
+You are a romantic writing assistant. Improve and complete this romantic text:
+
+Text: "{request.partial_text}"
+
+Make it more romantic, fix any errors, and complete the thought naturally.
+Write ONLY the improved version (2-3 sentences):
+""")
+
+    try:
+        # Generate improved text
+        suggestion = llm.generate(prompt)
+        
+        # Clean up the suggestion
+        suggestion = suggestion.strip()
+        # Remove any quotes if present
+        if suggestion.startswith('"') and suggestion.endswith('"'):
+            suggestion = suggestion[1:-1]
+        # Remove any "Improved version:" prefixes
+        suggestion = suggestion.replace("Improved version:", "").strip()
+        
+        # Don't return empty suggestions
+        if not suggestion or len(suggestion) < 5:
+            return {"suggestion": "Continue writing your beautiful story..."}
+            
+        return {"suggestion": suggestion}
+        
+    except Exception as e:
+        print(f"Suggest error: {e}")
+        # Fallback suggestions based on field
+        fallbacks = {
+            "how_met": "It was one of those moments that felt like destiny...",
+            "what_love": "Every little thing they do makes my heart smile...",
+            "timeline": "And then came the moment that changed everything..."
+        }
+        return {"suggestion": fallbacks.get(request.field, "Every moment with them feels like magic...")}
+
+
+@router.get("/story/{story_id}")
+def get_story(story_id: str, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(status_code=404, detail="Story not found")
+
+    # Get the filename for the appropriate image
+    if story.is_paid and story.clean_image_path:
+        # Extract filename from clean_image_path
+        import os
+        filename = os.path.basename(story.clean_image_path)
+        image_url = f"/images/{filename}"
+    else:
+        # Extract filename from image_path
+        import os
+        filename = os.path.basename(story.image_path) if story.image_path else None
+        image_url = f"/images/{filename}" if filename else None
+
+    return {
+        "story_id": story.id,
+        "story": story.story_text,
+        "short_story": story.short_story,
+        "caption": story.caption,
+        "image_url": image_url,
+        "is_watermarked": not story.is_paid,
+    }
+
+============================================================
+FILE: backend\app\api\routes\payment.py
+============================================================
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from pydantic import BaseModel
+import razorpay
+import hmac
+import hashlib
+import os
+
+from app.db.session import get_db
+from app.db.models import Story, Payment
+from app.core.config import settings
+from app.services.image.generator import generate_story_image
+
+router = APIRouter()
+
+PLANS = {
+    "per_story": {"amount": 19900, "currency": "INR", "label": "Single Story"},
+    "monthly": {"amount": 39900, "currency": "INR", "label": "Monthly Unlimited"},
+}
+
+class CreateOrderRequest(BaseModel):
+    story_id: str
+    plan: str = "per_story"
+
+class VerifyPaymentRequest(BaseModel):
+    story_id: str
+    razorpay_payment_id: str
+    razorpay_order_id: str
+    razorpay_signature: str
+
+@router.post("/create-order")
+def create_order(request: CreateOrderRequest, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == request.story_id).first()
+    if not story:
+        raise HTTPException(status_code=404, detail="Story not found")
+
+    plan = PLANS.get(request.plan, PLANS["per_story"])
+
+    client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
+
+    order = client.order.create({
+        "amount": plan["amount"],
+        "currency": plan["currency"],
+        "notes": {
+            "story_id": request.story_id,
+            "plan": request.plan,
+        }
+    })
+
+    payment = Payment(
+        story_id=request.story_id,
+        razorpay_order_id=order["id"],
+        amount=plan["amount"],
+        currency=plan["currency"],
+        status="pending",
+    )
+    db.add(payment)
+    db.commit()
+
+    return {
+        "order_id": order["id"],
+        "amount": plan["amount"],
+        "currency": plan["currency"],
+        "key": settings.RAZORPAY_KEY_ID,
+    }
+
+@router.post("/verify")
+def verify_payment(request: VerifyPaymentRequest, db: Session = Depends(get_db)):
+    # Verify signature
+    body = f"{request.razorpay_order_id}|{request.razorpay_payment_id}"
+    expected_signature = hmac.new(
+        settings.RAZORPAY_KEY_SECRET.encode("utf-8"),
+        body.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected_signature, request.razorpay_signature):
+        raise HTTPException(status_code=400, detail="Invalid payment signature")
+
+    story = db.query(Story).filter(Story.id == request.story_id).first()
+    if not story:
+        raise HTTPException(status_code=404, detail="Story not found")
+
+    # Generate clean image (no watermark) - returns ONLY filename
+    clean_filename = generate_story_image(story.short_story, story.partner_name, is_paid=True)
+    clean_full_path = os.path.join("generated_images", clean_filename)
+
+    # Update story
+    story.is_paid = True
+    story.clean_image_path = clean_full_path
+
+    # Update payment record
+    payment = db.query(Payment).filter(
+        Payment.razorpay_order_id == request.razorpay_order_id
+    ).first()
+    if payment:
+        payment.status = "paid"
+        payment.razorpay_payment_id = request.razorpay_payment_id
+
+    db.commit()
+
+    return {
+        "success": True,
+        "image_url": f"/images/{clean_filename}",  # FIXED: Correct URL path
+    }
+
+============================================================
+FILE: backend\app\core\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\core\config.py
+============================================================
+from pydantic_settings import BaseSettings
+from typing import List
+
+class Settings(BaseSettings):
+    GEMINI_API_KEY: str
+    DATABASE_URL: str = "sqlite:///./love_stories.db"
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+    SECRET_KEY: str = "supersecretkey123"
+    FRONTEND_URL: str = "http://localhost:3000"
+
+    class Config:
+        env_file = ".env"
+
+settings = Settings()
+
+============================================================
+FILE: backend\app\db\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\db\models.py
+============================================================
+from sqlalchemy import Column, String, Boolean, DateTime, Integer, Text
+from sqlalchemy.sql import func
+import uuid
+from app.db.session import Base
+
+def generate_uuid():
+    return str(uuid.uuid4())
+
+class Story(Base):
+    __tablename__ = "stories"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    partner_name = Column(String, nullable=False)
+    how_met = Column(Text, nullable=False)
+    what_love = Column(Text, nullable=False)
+    timeline = Column(Text, nullable=True)
+    style = Column(String, default="romantic")
+    mood = Column(String, default="happy")
+    story_text = Column(Text, nullable=True)
+    short_story = Column(Text, nullable=True)
+    caption = Column(Text, nullable=True)
+    image_path = Column(String, nullable=True)
+    clean_image_path = Column(String, nullable=True)
+    is_paid = Column(Boolean, default=False)
+    created_at = Column(DateTime, server_default=func.now())
+
+class Payment(Base):
+    __tablename__ = "payments"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    story_id = Column(String, nullable=False)
+    razorpay_order_id = Column(String, nullable=True)
+    razorpay_payment_id = Column(String, nullable=True)
+    amount = Column(Integer, nullable=False)
+    currency = Column(String, default="INR")
+    status = Column(String, default="pending")
+    created_at = Column(DateTime, server_default=func.now())
+
+============================================================
+FILE: backend\app\db\session.py
+============================================================
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker, declarative_base
+from app.core.config import settings
+
+connect_args = {}
+if "sqlite" in settings.DATABASE_URL:
+    connect_args = {"check_same_thread": False}
+
+engine = create_engine(settings.DATABASE_URL, connect_args=connect_args)
+
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+============================================================
+FILE: backend\app\main.py
+============================================================
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+import os
+
+from app.core.config import settings
+from app.db.session import engine
+from app.db import models
+from app.api.routes import generate, payment
+
+# Create DB tables
+models.Base.metadata.create_all(bind=engine)
+
+# Create image directory
+os.makedirs("generated_images", exist_ok=True)
+
+app = FastAPI(title="Love Story AI", version="1.0.0")
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.FRONTEND_URL, "http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Serve generated images
+app.mount("/images", StaticFiles(directory="generated_images"), name="images")
+
+# Routes
+app.include_router(generate.router, prefix="/api", tags=["generate"])
+app.include_router(payment.router, prefix="/api/payment", tags=["payment"])
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "message": "Love Story AI is running"}
+
+============================================================
+FILE: backend\app\services\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\services\image\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\services\image\generator.py
+============================================================
+import asyncio
+import os
+import uuid
+from playwright.async_api import async_playwright
+
+IMAGE_DIR = "generated_images"
+os.makedirs(IMAGE_DIR, exist_ok=True)
+
+def get_html(story_text: str, partner_name: str, is_paid: bool) -> str:
+    watermark = "" if is_paid else """
+        <div style="
+            position: absolute; bottom: 50px; left: 0; right: 0;
+            text-align: center; font-size: 26px;
+            color: rgba(255,255,255,0.35); font-style: italic;
+            letter-spacing: 2px;
+        ">lovestory.ai</div>
+    """
+
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="UTF-8">
+    <style>
+        * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+        body {{
+            width: 1080px;
+            height: 1920px;
+            background: linear-gradient(160deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-family: Georgia, 'Times New Roman', serif;
+            color: white;
+            position: relative;
+            overflow: hidden;
+        }}
+        .glow {{
+            position: absolute;
+            width: 600px; height: 600px;
+            background: radial-gradient(circle, rgba(255,100,150,0.15) 0%, transparent 70%);
+            top: 200px; left: 240px;
+            border-radius: 50%;
+        }}
+        .brand {{
+            position: absolute; top: 60px;
+            font-size: 32px; color: rgba(255,255,255,0.5);
+            letter-spacing: 4px; text-transform: uppercase;
+            font-family: Arial, sans-serif; font-weight: 300;
+        }}
+        .hearts {{ font-size: 72px; margin-bottom: 50px; }}
+        .name {{
+            font-size: 44px; color: #FFD700;
+            letter-spacing: 3px; margin-bottom: 40px;
+            font-style: italic;
+        }}
+        .divider {{
+            width: 200px; height: 1px;
+            background: linear-gradient(to right, transparent, #FFD700, transparent);
+            margin-bottom: 60px;
+        }}
+        .story {{
+            font-size: 36px; line-height: 1.9;
+            text-align: center; color: #f0e6ff;
+            max-width: 880px; padding: 0 60px;
+        }}
+        .bottom-brand {{
+            position: absolute; bottom: 100px;
+            font-size: 28px; color: rgba(255,255,255,0.6);
+            font-family: Arial, sans-serif;
+            letter-spacing: 2px;
+        }}
+    </style>
+    </head>
+    <body>
+        <div class="glow"></div>
+        <div class="brand">âœ¦ Love Story âœ¦</div>
+        <div class="hearts">ðŸ’•</div>
+        <div class="name">{partner_name}</div>
+        <div class="divider"></div>
+        <div class="story">{story_text}</div>
+        <div class="bottom-brand">lovestory.ai</div>
+        {watermark}
+    </body>
+    </html>
+    """
+
+async def generate_image_async(story_text: str, partner_name: str, is_paid: bool = False) -> str:
+    """Generate image and return just the filename"""
+    filename = f"{uuid.uuid4()}.png"
+    filepath = os.path.join(IMAGE_DIR, filename)
+    html = get_html(story_text, partner_name, is_paid)
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        page = await browser.new_page(viewport={"width": 1080, "height": 1920})
+        await page.set_content(html, wait_until="networkidle")
+        await page.screenshot(path=filepath)
+        await browser.close()
+
+    return filename  # Return ONLY filename, not full path
+
+def generate_story_image(story_text: str, partner_name: str, is_paid: bool = False) -> str:
+    """Generate image and return ONLY the filename"""
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            import nest_asyncio
+            nest_asyncio.apply()
+            return loop.run_until_complete(generate_image_async(story_text, partner_name, is_paid))
+        else:
+            return loop.run_until_complete(generate_image_async(story_text, partner_name, is_paid))
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop.run_until_complete(generate_image_async(story_text, partner_name, is_paid))
+
+============================================================
+FILE: backend\app\services\langgraph\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\services\langgraph\graph.py
+============================================================
+from langgraph.graph import StateGraph, END
+from app.services.langgraph.nodes.emotion import StoryState, emotion_node
+from app.services.langgraph.nodes.style import style_node
+from app.services.langgraph.nodes.story import story_node
+from app.services.langgraph.nodes.formatter import formatter_node
+
+def build_story_graph():
+    graph = StateGraph(StoryState)
+
+    graph.add_node("emotion", emotion_node)
+    graph.add_node("style", style_node)
+    graph.add_node("story", story_node)
+    graph.add_node("formatter", formatter_node)
+
+    graph.set_entry_point("emotion")
+    graph.add_edge("emotion", "style")
+    graph.add_edge("style", "story")
+    graph.add_edge("story", "formatter")
+    graph.add_edge("formatter", END)
+
+    return graph.compile()
+
+story_pipeline = build_story_graph()
+
+============================================================
+FILE: backend\app\services\langgraph\nodes\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\services\langgraph\nodes\emotion.py
+============================================================
+from typing import TypedDict, Optional
+
+class StoryState(TypedDict):
+    partner_name: str
+    how_met: str
+    what_love: str
+    timeline: str
+    style: str
+    mood: str
+    tone: Optional[str]
+    writing_constraints: Optional[str]
+    story: Optional[str]
+    short_story: Optional[str]
+    caption: Optional[str]
+
+def emotion_node(state: StoryState) -> dict:
+    text = f"{state['how_met']} {state['what_love']}"
+    text_lower = text.lower()
+
+    if any(word in text_lower for word in ["fight", "distance", "miss", "cry", "apart", "difficult", "hard"]):
+        tone = "emotional and bittersweet"
+    elif any(word in text_lower for word in ["laugh", "funny", "joke", "silly", "weird", "crazy"]):
+        tone = "warm and playful"
+    elif any(word in text_lower for word in ["dream", "destiny", "fate", "universe", "stars"]):
+        tone = "poetic and dreamy"
+    else:
+        tone = "deeply romantic"
+
+    return {"tone": tone}
+
+============================================================
+FILE: backend\app\services\langgraph\nodes\formatter.py
+============================================================
+from app.services.langgraph.nodes.emotion import StoryState
+from app.services.llm.router import get_llm
+
+def formatter_node(state: StoryState) -> dict:
+    llm = get_llm("format")
+    story = state["story"]
+    partner_name = state["partner_name"]
+
+    # Generate short version for Instagram
+    short_prompt = f"""
+Take this love story and create a SHORT version for Instagram Stories (max 60 words).
+Keep only the most emotional and beautiful parts. Make every word count.
+
+Original story:
+{story}
+
+Write only the short version. Nothing else.
+"""
+    short_story = llm.generate(short_prompt)
+
+    # Generate caption
+    caption_prompt = f"""
+Write an Instagram caption for this love story post about {partner_name}.
+- Max 2 lines
+- Use 1-2 relevant emojis
+- End with: "Create yours at lovestory.ai"
+- Make it shareable and emotional
+
+Story context: {story[:200]}
+
+Write only the caption.
+"""
+    caption = llm.generate(caption_prompt)
+
+    return {
+        "short_story": short_story,
+        "caption": caption,
+    }
+
+============================================================
+FILE: backend\app\services\langgraph\nodes\story.py
+============================================================
+from app.services.langgraph.nodes.emotion import StoryState
+from app.services.llm.router import get_llm
+
+def story_node(state: StoryState) -> dict:
+    llm = get_llm("story")
+
+    prompt = f"""
+You are a world-class romantic story writer. Write a deeply personal and emotionally moving love story based on real details from a couple's relationship.
+
+Couple Details:
+- Partner's name: {state['partner_name']}
+- How they met: {state['how_met']}
+- What they love most about each other: {state['what_love']}
+- Key moments in their relationship: {state.get('timeline', 'Not provided')}
+
+Writing Style Instructions:
+{state['writing_constraints']}
+
+Requirements:
+- Write exactly 200-250 words
+- Make it feel personal and real, not generic
+- Use the specific details provided â€” don't make up new ones
+- Write in third person or second person (you/your) â€” NOT first person
+- Make the reader feel the emotion deeply
+- End with a beautiful, memorable line
+
+Write only the story. No title. No introduction. Just the story.
+"""
+
+    story = llm.generate(prompt)
+    return {"story": story}
+
+============================================================
+FILE: backend\app\services\langgraph\nodes\style.py
+============================================================
+from app.services.langgraph.nodes.emotion import StoryState
+
+STYLE_INSTRUCTIONS = {
+    "romantic": "Write like a classic romantic novel â€” rich emotions, tender moments, heartfelt confessions.",
+    "cinematic": "Write like a Netflix movie scene â€” vivid descriptions, dramatic beats, cinematic language.",
+    "poetic": "Write like a poem in prose â€” metaphors, imagery, lyrical flow.",
+    "humorous": "Write with warmth and wit â€” funny observations, light teasing, genuine love underneath the humor.",
+}
+
+MOOD_INSTRUCTIONS = {
+    "happy": "The overall feeling should be joyful and uplifting.",
+    "nostalgic": "Evoke longing and beautiful memories, like looking at old photographs.",
+    "passionate": "Intense, burning love â€” every line should feel electric.",
+    "dreamy": "Soft, hazy, like a perfect daydream neither wants to wake from.",
+}
+
+def style_node(state: StoryState) -> dict:
+    style = state.get("style", "romantic")
+    mood = state.get("mood", "happy")
+    tone = state.get("tone", "deeply romantic")
+
+    style_text = STYLE_INSTRUCTIONS.get(style, STYLE_INSTRUCTIONS["romantic"])
+    mood_text = MOOD_INSTRUCTIONS.get(mood, MOOD_INSTRUCTIONS["happy"])
+
+    writing_constraints = f"{style_text} {mood_text} The emotional tone should be {tone}."
+
+    return {"writing_constraints": writing_constraints}
+
+============================================================
+FILE: backend\app\services\llm\__init__.py
+============================================================
+(empty file)
+
+============================================================
+FILE: backend\app\services\llm\gemini.py
+============================================================
+import google.generativeai as genai
+from app.core.config import settings
+
+genai.configure(api_key=settings.GEMINI_API_KEY)
+
+class GeminiLLM:
+    def __init__(self):
+        self.model = genai.GenerativeModel("gemini-flash-latest")
+
+    def generate(self, prompt: str) -> str:
+        try:
+            response = self.model.generate_content(prompt)
+            return response.text.strip()
+        except Exception as e:
+            raise Exception(f"Gemini API error: {str(e)}")
+
+gemini_llm = GeminiLLM()
+
+============================================================
+FILE: backend\app\services\llm\router.py
+============================================================
+from app.services.llm.gemini import gemini_llm
+
+def get_llm(task: str = "default"):
+    # Future: route to different models based on task type
+    # For now all tasks use Gemini flash (free tier)
+    return gemini_llm

@@ -1,0 +1,34 @@
+$output = ""
+Get-ChildItem -Path "frontend" -Recurse -Include "*.tsx","*.ts","*.css" | Where-Object {
+    $_.FullName -notmatch "node_modules|.next"
+} | Sort-Object FullName | ForEach-Object {
+    $relativePath = $_.FullName.Replace((Get-Location).Path + "\", "")
+    $output += "`n`n" + "="*60 + "`n"
+    $output += "FILE: $relativePath`n"
+    $output += "="*60 + "`n"
+    $content = Get-Content $_.FullName -Raw
+    if ($content) { $output += $content } else { $output += "(empty file)" }
+}
+$output | Out-File -FilePath "frontend_code.txt" -Encoding UTF8
+Write-Host "Done! Open frontend_code.txt"
+
+
+
+
+
+
+
+
+$output = ""
+Get-ChildItem -Path "backend" -Recurse -Include "*.py" | Where-Object {
+    $_.FullName -notmatch "__pycache__|venv"
+} | Sort-Object FullName | ForEach-Object {
+    $relativePath = $_.FullName.Replace((Get-Location).Path + "\", "")
+    $output += "`n`n" + "="*60 + "`n"
+    $output += "FILE: $relativePath`n"
+    $output += "="*60 + "`n"
+    $content = Get-Content $_.FullName -Raw
+    if ($content) { $output += $content } else { $output += "(empty file)" }
+}
+$output | Out-File -FilePath "backend_code.txt" -Encoding UTF8
+Write-Host "Done! Check backend_code.txt"
